@@ -230,3 +230,22 @@ test("prerenderizar.mjs llena la caché y --estricto falla con errores", () => {
   assert.match(p.stderr, /b\.md:5: .*línea 2 del diagrama/);
   assert.equal(correr().status, 0, "sin --estricto sólo informa");
 });
+
+test("reporta como advertencia si el SVG trae un aviso de skinparam ignorado", () => {
+  const dir = temporal();
+  const fuente = prepararFuente("A -> B");
+  const c = clave(fuente, dir);
+  const cache = dir;
+  process.env.PLANTUML_MYST_CACHE = cache;
+  fs.writeFileSync(
+    path.join(cache, `${c}.svg`),
+    "<svg><text>'skinparam ParticipantPadding' is ignored: use a style instead</text></svg>"
+  );
+  const vfile = vfileEn(dir);
+  const arbol = { type: "root", children: [bloque("plantuml", "A -> B")] };
+  assert.equal(transformarArbol(arbol, vfile), 1);
+  assert.equal(arbol.children[0].type, "image");
+  assert.equal(vfile.mensajes.length, 1);
+  assert.equal(vfile.mensajes[0].origen, "plantuml-myst:warning");
+  assert.match(vfile.mensajes[0].texto, /skinparam ParticipantPadding/);
+});

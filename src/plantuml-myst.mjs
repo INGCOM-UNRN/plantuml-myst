@@ -150,9 +150,16 @@ function leerErrores(texto) {
   return errores;
 }
 
+const AVISO_SVG = /'skinparam [^']+' is ignored:[^<]*/;
+
+function avisosEnSvg(svg) {
+  const m = svg.match(AVISO_SVG);
+  return m ? [m[0].trim()] : [];
+}
+
 /**
  * Dibuja diagramas en lote. `items`: [{fuente, dir}] (dir: el directorio para los !include
- * relativos). Devuelve, en el mismo orden, [{clave, svg}] o [{clave, error, linea}]. Usa la
+ * relativos). Devuelve, en el mismo orden, [{clave, svg, avisos?}] o [{clave, error, linea}]. Usa la
  * caché y ejecuta PlantUML una vez por directorio con diagramas nuevos.
  */
 export function dibujarLote(items) {
@@ -164,6 +171,7 @@ export function dibujarLote(items) {
     const svg = path.join(cache, `${r.clave}.svg`);
     if (fs.existsSync(svg)) {
       r.svg = fs.readFileSync(svg, "utf8");
+      r.avisos = avisosEnSvg(r.svg);
       estadisticas.cache++;
     } else {
       if (!pendientes.has(r.dir)) pendientes.set(r.dir, []);
@@ -208,11 +216,13 @@ export function dibujarLote(items) {
         r.linea = error.linea; // en la fuente preparada, desde 1
       } else if (fs.existsSync(generado)) {
         r.svg = fs.readFileSync(generado, "utf8");
+        r.avisos = avisosEnSvg(r.svg);
         fs.renameSync(generado, path.join(cache, `${r.clave}.svg`));
         estadisticas.dibujados++;
       } else if (fs.existsSync(path.join(cache, `${r.clave}.svg`))) {
         // El mismo diagrama, repetido en el lote: lo dibujó una ejecución anterior de este lote.
         r.svg = fs.readFileSync(path.join(cache, `${r.clave}.svg`), "utf8");
+        r.avisos = avisosEnSvg(r.svg);
       } else {
         const detalle = (p.stderr || p.stdout || "").split("\n").filter((l) => l && !l.startsWith("Picked up")).slice(0, 3);
         r.error = `PlantUML no generó el diagrama (código ${p.status})${detalle.length ? `: ${detalle.join(" / ")}` : ""}`;
@@ -220,7 +230,9 @@ export function dibujarLote(items) {
     }
     fs.rmSync(temporal, { recursive: true, force: true });
   }
-  return resultados.map(({ clave, svg, error, linea }) => (error ? { clave, error, linea } : { clave, svg }));
+  return resultados.map(({ clave, svg, avisos, error, linea }) =>
+    error ? { clave, error, linea } : { clave, svg, ...(avisos?.length ? { avisos } : {}) }
+  );
 }
 
 // ── Nodos ────────────────────────────────────────────────────────────────────────────────
@@ -248,10 +260,10 @@ function urlDe(r, vfile) {
   return `diagramas/${nombre}`;
 }
 
-function reportar(vfile, mensaje, posicion) {
+function reportar(vfile, mensaje, posicion, { fatal = true } = {}) {
   if (!vfile?.message) return;
-  const m = vfile.message(mensaje, posicion, "plantuml-myst:render");
-  m.fatal = true;
+  const m = vfile.message(mensaje, posicion, fatal ? "plantuml-myst:render" : "plantuml-myst:warning");
+  if (fatal) m.fatal = true;
   m.url = "https://plantuml.com/";
 }
 
@@ -339,6 +351,9 @@ export function transformarArbol(arbol, vfile) {
       reportar(vfile, mensaje, nodo.position);
       padre[indice] = nodoError(fuenteVisible, mensaje);
       return;
+    }
+    for (const aviso of r.avisos || []) {
+      reportar(vfile, `PlantUML: ${aviso}`, nodo.position, { fatal: false });
     }
     const imagen = { type: "image", url: urlDe(r, vfile), alt: o.alt || textoAlternativo(r.fuente) };
     if (o.width) imagen.width = o.width;
